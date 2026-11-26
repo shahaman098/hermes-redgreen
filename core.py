@@ -208,6 +208,7 @@ class RunResult:
     source: str = "rerun"  # "reported" | "rerun" | "before"
     timed_out: bool = False
     shell_used: bool = False
+    blocked: bool = False
 
     @property
     def green(self) -> bool:
@@ -240,6 +241,7 @@ class RunResult:
             "source": self.source,
             "timed_out": self.timed_out,
             "shell_used": self.shell_used,
+            "blocked": self.blocked,
             "green": self.green,
         }
 
@@ -316,6 +318,13 @@ _CARGO_COUNTS = re.compile(r"test result: (\w+)\. (\d+) passed; (\d+) failed")
 _GO_FAIL = re.compile(r"^--- FAIL: (\S+)", re.MULTILINE)
 _GO_OK = re.compile(r"^ok\s+\S+", re.MULTILINE)
 _UNITTEST = re.compile(r"Ran (\d+) tests? in [\d.]+s\s+(OK|FAILED)")
+
+
+def first_line(text: str) -> str:
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
 
 
 def summarize_output(output: str) -> str:
@@ -657,6 +666,19 @@ SAFE_ENV_KEYS = (
 _ENV_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 
 
+def _split_argv(command: str) -> list[str]:
+    """Split a command without invoking a shell, keeping Windows path separators."""
+    if os.name == "nt":
+        parts = shlex.split(command, posix=False)
+        cleaned: list[str] = []
+        for part in parts:
+            if len(part) >= 2 and part[0] == part[-1] and part[0] in {"'", '"'}:
+                part = part[1:-1]
+            cleaned.append(part)
+        return cleaned
+    return shlex.split(command)
+
+
 def has_shell_syntax(command: str) -> bool:
     """True when *command* contains an unquoted shell operator or assignment.
 
@@ -664,13 +686,14 @@ def has_shell_syntax(command: str) -> bool:
     does not look like a second command. Anything that needs a shell is refused
     by :func:`run_command`; the Hermes terminal route handles it instead.
     """
+    windows = os.name == "nt"
     quote = ""
     escaped = False
     for char in command or "":
         if escaped:
             escaped = False
             continue
-        if char == "\\" and quote != "'":
+        if char == "\\" and not windows and quote != "'":
             escaped = True
             continue
         if quote:
@@ -680,10 +703,10 @@ def has_shell_syntax(command: str) -> bool:
         if char in {"'", '"'}:
             quote = char
             continue
-        if char in "|&;<>()`$\n\\":
+        if char in "|&;<>()`$\n" or (char == "\\" and not windows):
             return True
     try:
-        argv = shlex.split(command)
+        argv = _split_argv(command)
     except ValueError:
         return True
     return bool(argv and _ENV_ASSIGNMENT_RE.fullmatch(argv[0]))
@@ -715,7 +738,7 @@ def argv_for(command: str) -> list[str] | None:
     if not command or has_shell_syntax(command):
         return None
     try:
-        parts = shlex.split(command)
+        parts = _split_argv(command)
     except ValueError:
         return None
     if not parts or _ENV_ASSIGNMENT_RE.fullmatch(parts[0]):
@@ -732,6 +755,11 @@ TEST_RUNNER_PROGRAMS = frozenset(
 )
 
 
+def _basename(value: str) -> str:
+    """Basename that also understands Windows separators on POSIX."""
+    return Path(value.replace("\\", "/")).name.lower()
+
+
 def test_command_argv(command: str) -> list[str] | None:
     """Anchored allowlist for a model-supplied test command.
 
@@ -742,7 +770,11 @@ def test_command_argv(command: str) -> list[str] | None:
     argv = argv_for(command)
     if argv is None:
         return None
-    program = Path(argv[0]).name.lower()
+    program = _basename(argv[0])
+    for suffix in (".exe", ".cmd", ".bat"):
+        if program.endswith(suffix):
+            program = program[: -len(suffix)]
+            break
     rest = [part.lower() for part in argv[1:]]
     if program in TEST_RUNNER_PROGRAMS:
         return argv
@@ -750,8 +782,8 @@ def test_command_argv(command: str) -> list[str] | None:
         if len(rest) >= 2 and rest[0] == "-m" and rest[1] in {"pytest", "unittest"}:
             return argv
         if rest and (
-            Path(rest[0]).name.startswith("test_") and rest[0].endswith(".py")
-            or Path(rest[0]).name.endswith("_test.py")
+            _basename(rest[0]).startswith("test_") and _basename(rest[0]).endswith(".py")
+            or _basename(rest[0]).endswith("_test.py")
         ):
             return argv
         return None
@@ -901,6 +933,15 @@ def verify(
     )
     verdict.failed_now = failed_test_ids(current.output)
 
+    if current.blocked:
+        verdict.status = "approval_blocked"
+        verdict.reason = (
+            "Hermes did not allow the verification run: "
+            + (first_line(current.output) or "approval denied or pending")
+            + ". Approve the terminal command or run the test yourself."
+        )
+        return verdict.finalize()
+
     if reported is not None:
         if reported.green and current.red:
             verdict.status = "fabricated"
@@ -924,10 +965,17 @@ def verify(
             )
             return verdict.finalize()
     elif current.red:
-        verdict.status = "failing_now" if not current.timed_out else "timeout"
-        verdict.reason = (
-            "RedGreen re-ran the test command and it is red on the current tree."
-        )
+        if current.timed_out:
+            verdict.status = "timeout"
+            verdict.reason = (
+                f"The test command did not finish within {timeout:.0f}s. Run the "
+                "targeted test instead."
+            )
+        else:
+            verdict.status = "failing_now"
+            verdict.reason = (
+                "RedGreen re-ran the test command and it is red on the current tree."
+            )
         return verdict.finalize()
 
     # Green now. Build the pre-change tree and run the same command.
@@ -964,6 +1012,15 @@ def verify(
         before = run(command, before_tree, timeout=timeout, source="before")
         verdict.before = before
         verdict.failed_before = failed_test_ids(before.output)
+
+        if before.blocked:
+            verdict.status = "approval_blocked"
+            verdict.reason = (
+                "Hermes did not allow the pre-change verification run: "
+                + (first_line(before.output) or "approval denied or pending")
+                + ". Approve the terminal command or run the test yourself."
+            )
+            return verdict.finalize()
 
         # Tamper checks run against the test files that were changed.
         for relative in overlay:

@@ -105,11 +105,17 @@ def infer_repo(*candidates: str) -> Path | None:
     return core.find_repo_root(Path.cwd())
 
 
-def parse_tool_result(result: Any) -> tuple[int | None, str]:
-    """Return (exit_code, output) from Hermes's terminal result payload."""
+def parse_tool_result_meta(result: Any) -> tuple[int | None, str, dict[str, Any]]:
+    """Return (exit_code, output, meta) from Hermes's terminal result payload.
+
+    ``meta`` carries the terminal envelope's ``status`` plus the ``blocked`` and
+    ``timed_out`` flags, so verification can distinguish a denied approval or a
+    timeout from an ordinary red test run.
+    """
     text = result if isinstance(result, str) else json.dumps(result)
     exit_code: int | None = None
     output = text
+    meta: dict[str, Any] = {}
     try:
         payload = json.loads(text)
     except (TypeError, ValueError):
@@ -125,18 +131,42 @@ def parse_tool_result(result: Any) -> tuple[int | None, str]:
             if isinstance(value, str) and value.strip().lstrip("-").isdigit():
                 exit_code = int(value.strip())
                 break
+        found_output = False
         for key in ("output", "stdout", "result", "text"):
             value = payload.get(key)
             if isinstance(value, str):
                 output = value
+                found_output = True
                 break
+        error = payload.get("error")
+        if isinstance(error, str) and error.strip():
+            if not found_output or not output.strip():
+                output = error
         stderr = payload.get("stderr")
         if isinstance(stderr, str) and stderr.strip():
             output = output + "\n" + stderr
+        status = payload.get("status")
+        if isinstance(status, str) and status:
+            meta["status"] = status
+        if payload.get("approval_pending"):
+            meta["status"] = "pending_approval"
+        error_text = error.strip() if isinstance(error, str) else ""
+        if meta.get("status") in {"blocked", "pending_approval"} or error_text.lstrip().startswith("BLOCKED"):
+            meta["blocked"] = True
+            if not output.strip():
+                output = "BLOCKED: Hermes approval is required for this command."
+        if exit_code == 124 or ("timed out" in f"{output}\n{error_text}".lower() and exit_code in (None, -1, 124)):
+            meta["timed_out"] = True
     if exit_code is None:
         match = re.search(r"exit\s*code[:\s]+(-?\d+)", text, re.IGNORECASE)
         if match:
             exit_code = int(match.group(1))
+    return exit_code, output, meta
+
+
+def parse_tool_result(result: Any) -> tuple[int | None, str]:
+    """Backward-compatible (exit_code, output) wrapper."""
+    exit_code, output, _meta = parse_tool_result_meta(result)
     return exit_code, output
 
 
@@ -197,7 +227,7 @@ def run_through_host(
             duration_ms=int((time.monotonic() - started) * 1000),
             source=source,
         )
-    exit_code, output = parse_tool_result(result)
+    exit_code, output, meta = parse_tool_result_meta(result)
     return core.RunResult(
         command=command,
         cwd=str(cwd),
@@ -205,6 +235,8 @@ def run_through_host(
         output=output[-core.MAX_OUTPUT_CHARS:],
         duration_ms=int((time.monotonic() - started) * 1000),
         source=source,
+        timed_out=bool(meta.get("timed_out")),
+        blocked=bool(meta.get("blocked")),
     )
 
 
@@ -294,6 +326,7 @@ def verdict_headline(verdict: core.Verdict) -> str:
         "no_baseline": "UNPROVEN",
         "before_unrelated_failure": "UNPROVEN",
         "timeout": "INCONCLUSIVE",
+        "approval_blocked": "BLOCKED",
         "unproven_behavior_changed": "UNPROVEN",
         "pending": "PENDING",
     }
@@ -356,6 +389,11 @@ def veto_message(verdict: core.Verdict, certificate: Path | None = None) -> str:
         lines.append(
             "Run the targeted test instead of the full suite, or set REDGREEN_TIMEOUT "
             "to a larger value."
+        )
+    elif verdict.status == "approval_blocked":
+        lines.append(
+            "Approve the verification command in Hermes, or run the test yourself and "
+            "then finish."
         )
     elif verdict.status == "no_baseline":
         lines.append(

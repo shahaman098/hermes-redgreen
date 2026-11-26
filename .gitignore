@@ -7,5 +7,4 @@ demo-certificate.html
 .DS_Store
 build/
 demo*.mp4
-!redgreen-demo.mp4
 demo-proof-card.svg

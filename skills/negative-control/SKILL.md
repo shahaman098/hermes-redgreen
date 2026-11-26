@@ -1,7 +1,7 @@
 ---
 name: negative-control
 description: "Prove a fix: reproduce the bug, make the test fail without the fix, then make it pass."
-version: 1.0.0
+version: 1.1.0
 author: shahaman098
 license: MIT
 metadata:

@@ -157,6 +157,45 @@ class VerifyTests(RepoFixture):
         )
         self.assertEqual(verdict.status, "no_command")
 
+    def test_blocked_approval_is_not_a_test_failure(self) -> None:
+        blocked = core.RunResult(
+            command="python3 -m pytest -q",
+            cwd=str(self.repo),
+            exit_code=-1,
+            output="BLOCKED: User denied this command.",
+            duration_ms=1,
+            blocked=True,
+        )
+        verdict = core.verify(
+            repo=self.repo,
+            baseline_sha=self.baseline,
+            baseline_kind="head",
+            command="python3 -m pytest -q",
+            timeout=30,
+            runner=lambda *args, **kwargs: blocked,
+        )
+        self.assertEqual(verdict.status, "approval_blocked", verdict.reason)
+        self.assertIn("approve", verdict.reason.lower())
+
+    def test_terminal_timeout_is_inconclusive(self) -> None:
+        timed_out = core.RunResult(
+            command="python3 -m pytest -q",
+            cwd=str(self.repo),
+            exit_code=124,
+            output="Command timed out after 30 seconds",
+            duration_ms=30_000,
+            timed_out=True,
+        )
+        verdict = core.verify(
+            repo=self.repo,
+            baseline_sha=self.baseline,
+            baseline_kind="head",
+            command="python3 -m pytest -q",
+            timeout=30,
+            runner=lambda *args, **kwargs: timed_out,
+        )
+        self.assertEqual(verdict.status, "timeout", verdict.reason)
+
     def test_reported_green_but_actually_red_is_fabricated(self) -> None:
         write(
             self.repo / "pricing.py",
@@ -343,8 +382,13 @@ class GitHelpersTests(RepoFixture):
             "./gradlew test",
             "go test ./...",
             "uv run pytest -q",
+            "python.exe -m pytest -q",
+            "gradlew.bat test",
         ):
             self.assertIsNotNone(core.test_command_argv(command), command)
+        self.assertEqual(core._basename(r"C:\Python312\python.exe"), "python.exe")
+        if os.name == "nt":
+            self.assertIsNotNone(core.test_command_argv(r"C:\Python312\python.exe -m pytest"))
         for command in (
             "echo pytest",
             "git log --grep pytest",
@@ -479,6 +523,43 @@ class HostRouteTests(unittest.TestCase):
         result = runtime.run_through_host("pytest", self.root, timeout=10)
         self.assertTrue(result.red)
         self.assertEqual(result.exit_code, 1)
+
+    def test_host_runner_marks_a_blocked_approval(self) -> None:
+        self.host.result = json.dumps(
+            {
+                "output": "",
+                "exit_code": -1,
+                "error": "BLOCKED: User denied this command.",
+                "status": "blocked",
+            }
+        )
+        result = runtime.run_through_host("pytest", self.root, timeout=10)
+        self.assertTrue(result.blocked)
+        self.assertIn("BLOCKED", result.output)
+
+    def test_host_runner_marks_a_pending_approval(self) -> None:
+        self.host.result = json.dumps(
+            {"output": "", "exit_code": -1, "error": "", "status": "pending_approval"}
+        )
+        result = runtime.run_through_host("pytest", self.root, timeout=10)
+        self.assertTrue(result.blocked)
+        self.assertIn("BLOCKED", result.output)
+
+    def test_host_runner_marks_a_terminal_timeout(self) -> None:
+        self.host.result = json.dumps(
+            {"output": "", "exit_code": 124, "error": "Command timed out after 10 seconds"}
+        )
+        result = runtime.run_through_host("pytest", self.root, timeout=10)
+        self.assertTrue(result.timed_out)
+        self.assertIn("timed out", result.output)
+
+    def test_host_runner_does_not_mistake_test_output_for_a_block(self) -> None:
+        self.host.result = json.dumps(
+            {"output": "BLOCKED: this is what the test prints\n1 passed", "exit_code": 0}
+        )
+        result = runtime.run_through_host("pytest", self.root, timeout=10)
+        self.assertFalse(result.blocked)
+        self.assertTrue(result.green)
 
     def test_check_tool_refuses_a_shell_chain_before_running_anything(self) -> None:
         payload = json.loads(

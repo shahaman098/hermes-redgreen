@@ -25,6 +25,7 @@ STATUS_COPY = {
     "no_baseline": ("UNPROVEN", "No pre-change snapshot was captured.", "#ffb454"),
     "before_unrelated_failure": ("UNPROVEN", "The pre-change failure was not in the changed tests.", "#ffb454"),
     "timeout": ("INCONCLUSIVE", "The verification did not finish in time.", "#ffb454"),
+    "approval_blocked": ("BLOCKED", "Hermes did not approve the verification run.", "#ffb454"),
     "unproven_behavior_changed": ("UNPROVEN", "Behavior changed when it was meant to be preserved.", "#ff6b6b"),
     "pending": ("PENDING", "Verification has not run yet.", "#8b95a5"),
 }
@@ -77,6 +78,7 @@ HEADLINES = {
     "no_baseline": "There is no pre-change snapshot.",
     "before_unrelated_failure": "The failure was not in the changed tests.",
     "timeout": "The check did not finish.",
+    "approval_blocked": "The verification command was blocked by Hermes approval.",
     "unproven_behavior_changed": "Behavior changed when it was meant to be preserved.",
     "pending": "Verification has not run.",
 }
@@ -314,6 +316,7 @@ SHORT_REASONS = {
     "no_baseline": "no pre-change snapshot",
     "before_unrelated_failure": "the old failure was not in the changed tests",
     "timeout": "the command timed out",
+    "approval_blocked": "Hermes did not approve the re-run",
     "unproven_behavior_changed": "behavior changed but should not have",
 }
 

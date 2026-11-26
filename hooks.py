@@ -160,6 +160,8 @@ def on_pre_verify(
                         output=raw.get("output", ""),
                         duration_ms=int(raw.get("duration_ms", 0) or 0),
                         source=raw.get("source", "rerun"),
+                        timed_out=bool(raw.get("timed_out", False)),
+                        blocked=bool(raw.get("blocked", False)),
                     ),
                 )
     else:
@@ -231,6 +233,8 @@ def on_transform_llm_output(response_text: str = "", session_id: str = "", **kwa
                         output=raw.get("output", ""),
                         duration_ms=int(raw.get("duration_ms", 0) or 0),
                         source=raw.get("source", "rerun"),
+                        timed_out=bool(raw.get("timed_out", False)),
+                        blocked=bool(raw.get("blocked", False)),
                     ),
                 )
 
