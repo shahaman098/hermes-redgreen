@@ -5,13 +5,13 @@
 **Hermes surfaces used:** `pre_tool_call` / `post_tool_call` (mutation + test-run capture), `pre_verify` (completion gate), `transform_llm_output` (stamp), `on_session_end`, five tools, `/redgreen` command, bundled `redgreen:negative-control` skill, `hermes redgreen` CLI.
 
 **Disclosure (rule 13):**
-- **Git:** reads repo state; creates temporary `git worktree`s under the system temp directory; may write loose objects via a temporary index for dirty snapshots (never touches real index/stash).
-- **Shell:** runs the same test-runner command the agent used (`pytest`, `npm test`, etc.) — argv-safe when possible; minimal env (PATH, locale, toolchain vars; provider keys stripped).
+- **Git:** reads repo state; creates temporary `git worktree`s under the system temp directory; may write loose objects via a temporary index for dirty snapshots (never touches real index/stash). Git plumbing uses a minimal environment and disables repo hooks and fsmonitor (`-c core.hooksPath=<devnull> -c core.fsmonitor=false`).
+- **Test runs:** re-runs the same test-runner command the agent used (`pytest`, `npm test`, etc.) through Hermes' `terminal` tool via `ctx.dispatch_tool`, so the normal command approval and configured sandbox apply. The engine fallback is argv-only with `shell=False`; minimal env (PATH, locale, toolchain vars; provider keys stripped). A command is never parsed out of the model's reply text — with no recorded test run the verdict is `UNPROVEN (no command)`.
 - **Local storage:** `~/.hermes/plugin-data/redgreen/` for verdict JSON and self-contained HTML certificates.
 - **Network:** none. No telemetry. No API keys required.
 - **Credentials:** does not read `.env`, `auth.json`, or external credential stores.
 
-**Validation:** 25 unit tests, `python3 demo.py` and the plugin-manager demo run at the pinned `339fde590c58eab3137fdbb94bec39a88b9b3baa`. `hermes plugins validate` was run on `6bff19441bd64e6337a6cb7f955f62a3aea46ecb`; the delta to the pin is one veto-message string and the re-cut video. Catalog CI validates the pin itself.
+**Validation:** 35 unit tests and `python3 demo.py` pass at the pinned `5f26690e2e30c03a2ca1726f458fc2eea0c8733c`. `hermes plugins validate` was run on `6bff19441bd64e6337a6cb7f955f62a3aea46ecb`; the delta since then is the approval/argv hardening, git env/hook isolation, and moving the demo out of the installed tree. Catalog CI validates the pin itself.
 
-**Demo:** https://github.com/shahaman098/hermes-redgreen/blob/339fde590c58eab3137fdbb94bec39a88b9b3baa/redgreen-demo.mp4 (~88s). Offline repro: `python3 demo.py`.
+**Demo:** https://x.com/KrisKumarS26166/status/2120597112388047027 (~88s). Offline repro: `python3 demo.py`.
 
