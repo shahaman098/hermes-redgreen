@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -560,6 +560,23 @@ class HostRouteTests(unittest.TestCase):
         result = runtime.run_through_host("pytest", self.root, timeout=10)
         self.assertFalse(result.blocked)
         self.assertTrue(result.green)
+
+    def test_blocked_run_is_not_recorded_as_a_test_run(self) -> None:
+        record = runtime.STORE.get("s")
+        hooks.on_post_tool_call(
+            tool_name="terminal",
+            args={"command": "pytest -q", "cwd": str(self.root)},
+            result=json.dumps(
+                {
+                    "output": "",
+                    "exit_code": -1,
+                    "error": "BLOCKED: User denied this command.",
+                    "status": "blocked",
+                }
+            ),
+            session_id="s",
+        )
+        self.assertEqual(record.runs, [])
 
     def test_check_tool_refuses_a_shell_chain_before_running_anything(self) -> None:
         payload = json.loads(

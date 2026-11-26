@@ -139,9 +139,8 @@ def parse_tool_result_meta(result: Any) -> tuple[int | None, str, dict[str, Any]
                 found_output = True
                 break
         error = payload.get("error")
-        if isinstance(error, str) and error.strip():
-            if not found_output or not output.strip():
-                output = error
+        if isinstance(error, str) and error.strip() and (not found_output or not output.strip()):
+            output = error
         stderr = payload.get("stderr")
         if isinstance(stderr, str) and stderr.strip():
             output = output + "\n" + stderr

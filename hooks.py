@@ -91,7 +91,11 @@ def on_post_tool_call(tool_name: str, args: dict | None = None, result: Any = ""
     if not command or not core.is_test_command(command):
         return
 
-    exit_code, output = runtime.parse_tool_result(result)
+    exit_code, output, meta = runtime.parse_tool_result_meta(result)
+    if meta.get("blocked"):
+        # A denied or pending approval is not a test run. Do not let it become
+        # the command RedGreen retries at completion time.
+        return
     cwd = str(args.get("cwd") or args.get("working_dir") or record.repo_root or "")
     runtime.record_test_run(record, command, cwd, exit_code, output)
     runtime.STORE.save(record)

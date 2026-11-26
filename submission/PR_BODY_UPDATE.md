@@ -11,7 +11,7 @@
 - **Network:** none. No telemetry. No API keys required.
 - **Credentials:** does not read `.env`, `auth.json`, or external credential stores.
 
-**Validation:** 41 unit tests and `python3 demo.py` pass at the pinned `ea0ac48222989cc670a0d810ca8ea984082f369b`. Approval-denied and timed-out re-runs are classified as `BLOCKED` / `INCONCLUSIVE` instead of being reported as test failures. `hermes plugins validate` was run on `6bff19441bd64e6337a6cb7f955f62a3aea46ecb`; the delta since then is the approval/argv hardening, git env/hook isolation, and moving the demo out of the installed tree. Catalog CI validates the pin itself.
+**Validation:** 42 unit tests and `python3 demo.py` pass at the pinned `ea0ac48222989cc670a0d810ca8ea984082f369b`. Approval-denied and timed-out re-runs are classified as `BLOCKED` / `INCONCLUSIVE` instead of being reported as test failures. `hermes plugins validate` was run on `6bff19441bd64e6337a6cb7f955f62a3aea46ecb`; the delta since then is the approval/argv hardening, git env/hook isolation, and moving the demo out of the installed tree. Catalog CI validates the pin itself.
 
 **Demo:** https://x.com/KrisKumarS26166/status/2120597112388047027 (~88s). Offline repro: `python3 demo.py`.
 

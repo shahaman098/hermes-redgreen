@@ -6,7 +6,7 @@ is parked at `../hermes-falsify-parked`; nothing from it is submitted.
 ## What is merged from Falsify
 - AST tamper guard (catches `assert True` rewrites), double-entry ledger in the certificate, 1200x630 proof card,
   and a tamper benchmark (`benchmarks/run_benchmarks.py`: AST 30/30, 0 false alarms; old text counter 20/30, 5 false alarms).
-- 41 tests pass. The plugin loads and runs in the real Hermes plugin manager.
+- 42 tests pass. The plugin loads and runs in the real Hermes plugin manager.
 - New video: https://x.com/KrisKumarS26166/status/2120597112388047027 (88 s). The repo no longer carries a copy,
   so the installed tree stays small.
 

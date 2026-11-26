@@ -6,7 +6,7 @@ RedGreen is a Hermes Agent plugin that refuses to let an agent call a bug fixed 
 negative control: red on the pre-change tree, green on the current one. It does not read the transcript and
 trust it. It re-runs the command itself, twice.
 
-[![Tests](https://img.shields.io/badge/tests-41_passing-success.svg)]()
+[![Tests](https://img.shields.io/badge/tests-42_passing-success.svg)]()
 [![Dependencies](https://img.shields.io/badge/dependencies-zero_(stdlib)-brightgreen.svg)]()
 [![Hermes](https://img.shields.io/badge/Hermes_Agent-plugin_v1.0-blue.svg)]()
 
@@ -128,7 +128,7 @@ It ends by writing `demo-certificate.html`.
 
 | What | Result | Reproduce |
 | --- | --- | --- |
-| Engine tests (real git repos, no mocks) | 41 passing | `python3 -m unittest discover -s tests` |
+| Engine tests (real git repos, no mocks) | 42 passing | `python3 -m unittest discover -s tests` |
 | Tamper detection, AST guard | 30/30 caught, 0/20 false positives | `python3 benchmarks/run_benchmarks.py` |
 | Same scenarios, text counter (v1.0) | 20/30 caught, 5/20 false positives | same script |
 | Guard cost | ~0.0852 ms per file | same script |
@@ -282,7 +282,7 @@ python3 -m unittest discover -s tests -v
 python3 demo.py
 ```
 
-The 41 engine tests build real git repositories. No mocks. They cover clean and dirty baselines, untracked test
+The 42 engine tests build real git repositories. No mocks. They cover clean and dirty baselines, untracked test
 files, weak tests, failing fixes, fabricated results, deleted and constant-weakened assertions, command detection,
 the anchored runner allowlist, terminal dispatch, approval-denied/timeout classification and repo-hook isolation.
 
