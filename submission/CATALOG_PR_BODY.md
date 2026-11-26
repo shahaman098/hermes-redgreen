@@ -11,6 +11,6 @@
 - **Network:** none. No telemetry. No API keys required.
 - **Credentials:** does not read `.env`, `auth.json`, or external credential stores.
 
-**Validation:** 42 unit tests and `python3 demo.py` pass at the pinned `ea0ac48222989cc670a0d810ca8ea984082f369b` (see PR CI). Approval-denied and timed-out re-runs are classified as `BLOCKED` / `INCONCLUSIVE`.
+**Validation:** 42 unit tests and `python3 demo.py` pass at the pinned `8e9daf6d9036c9234409b4074621151b57972cfc` (see PR CI). Approval-denied and timed-out re-runs are classified as `BLOCKED` / `INCONCLUSIVE`.
 
 **Demo:** https://x.com/KrisKumarS26166/status/2120597112388047027 (~88s). Offline repro: `python3 demo.py`.

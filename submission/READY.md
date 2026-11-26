@@ -13,7 +13,7 @@ is parked at `../hermes-falsify-parked`; nothing from it is submitted.
 Platform list: `submission/PLATFORMS.md` (only **GitHub catalog PR + X + Typeform**; no Devpost).
 
 ## Still on you, in order
-1. ~~Commit and push (pin `ea0ac48`)~~ done, `1.1.0` hardening.
+1. ~~Commit and push (pin `8e9daf6`)~~ done, `1.1.0` hardening.
 2. ~~Catalog PR #153734: bump on fork branch `catalog-redgreen` (yaml + PR body from `submission/PR_BODY_UPDATE.md`)~~
    done 26 Nov (pin bumped, PR commented); waiting on reviewer.
 3. ~~Post on X~~ done: https://x.com/KrisKumarS26166/status/2120597112388047027

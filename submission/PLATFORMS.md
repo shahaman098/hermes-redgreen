@@ -18,7 +18,7 @@ There is **no Devpost**, no separate GitHub issue, and no email-only entry. Afte
 
 | Item | Role |
 | --- | --- |
-| Public plugin repo | https://github.com/shahaman098/hermes-redgreen (pin `ea0ac48222989cc670a0d810ca8ea984082f369b` in catalog PR) |
+| Public plugin repo | https://github.com/shahaman098/hermes-redgreen (pin `8e9daf6d9036c9234409b4074621151b57972cfc` in catalog PR) |
 | Catalog CI | Runs on the PR; you do not trigger a separate “submit” |
 | `discord.gg/nousresearch` | Q&A and post-hackathon showcase threads only |
 
