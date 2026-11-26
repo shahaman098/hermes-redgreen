@@ -64,7 +64,8 @@ def _summary(record: core.SessionRecord) -> dict[str, Any]:
 def handle_check(params: dict[str, Any], **kwargs: Any) -> str:
     record = runtime.STORE.get(_session(kwargs))
     settings = runtime.settings()
-    command = str(params.get("command") or "").strip() or record.last_test_command()
+    explicit = str(params.get("command") or "").strip()
+    command = explicit or record.last_test_command()
     if not command:
         return json.dumps(
             {
@@ -76,14 +77,16 @@ def handle_check(params: dict[str, Any], **kwargs: Any) -> str:
                 ),
             }
         )
-    if not core.is_test_command(command):
+    if explicit and core.test_command_argv(explicit) is None:
         return json.dumps(
             {
                 "ok": False,
                 "status": "not_a_test",
                 "message": (
-                    "RedGreen only re-runs test commands, not arbitrary shell commands. "
-                    "Pass a pytest/npm test/cargo test/go test command."
+                    "RedGreen only re-runs a plain test-runner command such as "
+                    "`pytest -q`, `python3 -m pytest`, `npm test`, `cargo test` or "
+                    "`go test ./...`. Shell operators and inline assignments are "
+                    "refused; run them through the terminal tool instead."
                 ),
             }
         )

@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 try:
-    from . import hooks, schemas, tools
+    from . import hooks, runtime, schemas, tools
 except ImportError:  # pragma: no cover - direct import while testing
     import hooks  # type: ignore
+    import runtime  # type: ignore
     import schemas  # type: ignore
     import tools  # type: ignore
 
@@ -83,6 +84,12 @@ def _handle_cli(args) -> int:
 
 
 def register(ctx) -> None:
+    runtime.set_host(ctx)
+    try:
+        ctx.on_unload(lambda: runtime.set_host(None))
+    except (AttributeError, TypeError):
+        pass
+
     for name, schema, handler in TOOLS:
         ctx.register_tool(
             name=name,

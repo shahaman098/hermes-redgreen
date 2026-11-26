@@ -6,13 +6,13 @@ RedGreen is a Hermes Agent plugin that refuses to let an agent call a bug fixed 
 negative control: red on the pre-change tree, green on the current one. It does not read the transcript and
 trust it. It re-runs the command itself, twice.
 
-[![Tests](https://img.shields.io/badge/tests-25_passing-success.svg)]()
+[![Tests](https://img.shields.io/badge/tests-35_passing-success.svg)]()
 [![Dependencies](https://img.shields.io/badge/dependencies-zero_(stdlib)-brightgreen.svg)]()
 [![Hermes](https://img.shields.io/badge/Hermes_Agent-plugin_v1.0-blue.svg)]()
 
 ![RedGreen certificate](assets/certificate.png)
 
-[88-second demo video](redgreen-demo.mp4) · [X post](https://x.com/KrisKumarS26166/status/2120597112388047027) · [catalog PR](https://github.com/NousResearch/hermes-agent/pull/153734) · [banner](assets/banner.png)
+[88-second demo video (X)](https://x.com/KrisKumarS26166/status/2120597112388047027) · [catalog PR](https://github.com/NousResearch/hermes-agent/pull/153734) · [banner](assets/banner.png)
 
 Nous Hermes Agent Plugin Hackathon · submit at [Typeform](https://form.typeform.com/to/FwJLvOln) (PR + X link above).
 
@@ -128,7 +128,7 @@ It ends by writing `demo-certificate.html`.
 
 | What | Result | Reproduce |
 | --- | --- | --- |
-| Engine tests (real git repos, no mocks) | 25 passing | `python3 -m unittest discover -s tests` |
+| Engine tests (real git repos, no mocks) | 35 passing | `python3 -m unittest discover -s tests` |
 | Tamper detection, AST guard | 30/30 caught, 0/20 false positives | `python3 benchmarks/run_benchmarks.py` |
 | Same scenarios, text counter (v1.0) | 20/30 caught, 5/20 false positives | same script |
 | Guard cost | ~0.0852 ms per file | same script |
@@ -254,10 +254,18 @@ command the agent already ran, and writes JSON and HTML under `~/.hermes/plugin-
 
 - No network calls, no API keys, no credentials, no telemetry.
 - Only commands matching a test-runner pattern are accepted, and `redgreen_check` refuses anything else.
-- A simple command runs as an argv list, not through a shell, so a `;` or backtick captured with it cannot start a
-  second process. Commands that need pipes, redirection or inline environment assignments fall back to the shell.
+  A model-supplied command must also pass an anchored allowlist (the first token must be a known runner or wrapper),
+  so `echo pytest` or `git log --grep pytest` cannot masquerade as a test.
+- No command is parsed out of the model's reply text. RedGreen only re-runs a test command it actually observed
+  in a terminal call; if none was recorded, the verdict is `UNPROVEN (no command)`.
+- Verification runs go through Hermes' own `terminal` tool (`ctx.dispatch_tool`), so the normal command approval
+  and the configured local/container sandbox apply. The engine's direct fallback executes only a plain argv list
+  with `shell=False`; it refuses pipes, redirection, substitutions and inline environment assignments.
 - Test processes get a minimal environment: PATH, HOME, locale, TMPDIR and the language toolchain variables.
   Provider keys and tokens are not inherited.
+- Git plumbing also uses a minimal environment, and repo-configured hooks and fsmonitor are disabled
+  (`-c core.hooksPath=<devnull> -c core.fsmonitor=false`), so reading status or creating a worktree cannot run
+  repository-supplied code.
 - The temporary worktree is removed in a `finally` block, and stale worktrees are pruned.
 - The plugin never overwrites the real working tree, index or stash.
 - A snapshot is a commit object written through a temporary index. It leaves loose objects in `.git/objects` for
@@ -273,8 +281,9 @@ python3 -m unittest discover -s tests -v
 python3 demo.py
 ```
 
-The 25 engine tests build real git repositories. No mocks. They cover clean and dirty baselines, untracked test
-files, weak tests, failing fixes, fabricated results, deleted and constant-weakened assertions and command detection.
+The 35 engine tests build real git repositories. No mocks. They cover clean and dirty baselines, untracked test
+files, weak tests, failing fixes, fabricated results, deleted and constant-weakened assertions, command detection,
+the anchored runner allowlist, terminal dispatch and repo-hook isolation.
 
 ## Limitations
 
@@ -285,6 +294,9 @@ files, weak tests, failing fixes, fabricated results, deleted and constant-weake
   a proof.
 - **Behavior changes without a test** cannot be proven. That is the point.
 - **Very slow suites** need the targeted test command or a larger timeout.
+- **Non-local terminal backends.** Re-runs go through the terminal tool, so they use the configured backend, but
+  the temporary pre-change worktree is created on the host. If a docker, SSH or cloud backend cannot see that path,
+  the negative control fails and RedGreen reports it instead of claiming proof.
 - **The AST guard is structural, not semantic.** It catches deleted assertions, `assert True` style constants and
   skip markers. It does not catch a weakening that keeps a real expression, for example `== 4` becoming `>= 0`.
   The negative control is the backstop there: a test that cannot fail on the old tree is UNPROVEN anyway.

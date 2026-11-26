@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import core
+import hooks
 import report
+import runtime
+import tools
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -315,6 +319,64 @@ class GitHelpersTests(RepoFixture):
         self.assertIsNone(core.argv_for("pytest; rm -rf /tmp/nope"))
         self.assertIsNone(core.argv_for("FOO=1 pytest"))
 
+    def test_quoted_shell_characters_are_plain_arguments(self) -> None:
+        argv = core.argv_for('python3 -c "import os; print(os.name)"')
+        self.assertEqual(argv, ["python3", "-c", "import os; print(os.name)"])
+
+    def test_engine_refuses_a_command_that_needs_a_shell(self) -> None:
+        sentinel = Path(self._tmp.name) / "should-not-exist"
+        run = core.run_command(
+            f"echo ok; touch {sentinel}",
+            self.repo,
+            timeout=10,
+        )
+        self.assertEqual(run.exit_code, 126)
+        self.assertIn("refused", run.output)
+        self.assertFalse(sentinel.exists())
+
+    def test_anchored_test_command_allowlist(self) -> None:
+        for command in (
+            "python3 -m pytest -q",
+            "pytest tests/test_pricing.py",
+            "npm test",
+            "npm run test:unit",
+            "./gradlew test",
+            "go test ./...",
+            "uv run pytest -q",
+        ):
+            self.assertIsNotNone(core.test_command_argv(command), command)
+        for command in (
+            "echo pytest",
+            "git log --grep pytest",
+            "pytest; rm -rf /tmp/nope",
+            "FOO=1 pytest",
+            "python3 -c 'print(1)'",
+        ):
+            self.assertIsNone(core.test_command_argv(command), command)
+
+    def test_git_environment_drops_provider_keys(self) -> None:
+        os.environ["OPENAI_API_KEY"] = "sk-should-not-leak"
+        try:
+            self.assertNotIn("OPENAI_API_KEY", core.git_environment())
+        finally:
+            os.environ.pop("OPENAI_API_KEY", None)
+
+    def test_git_helper_does_not_run_repo_hooks(self) -> None:
+        hooks_dir = Path(self._tmp.name) / "hooks"
+        hooks_dir.mkdir()
+        marker = Path(self._tmp.name) / "post-checkout-ran"
+        hook = hooks_dir / "post-checkout"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n", encoding="utf-8")
+        hook.chmod(0o755)
+        git(self.repo, "config", "core.hooksPath", str(hooks_dir))
+        target = Path(self._tmp.name) / "worktree"
+        added = core._worktree_add(self.repo, self.baseline, target)
+        try:
+            self.assertEqual(added.returncode, 0, added.stderr)
+            self.assertFalse(marker.exists())
+        finally:
+            core._worktree_remove(self.repo, target)
+
     def test_test_command_detection(self) -> None:
         self.assertTrue(core.is_test_command("python3 -m pytest -q"))
         self.assertTrue(core.is_test_command("npm test"))
@@ -376,6 +438,87 @@ class LedgerAndCardTests(unittest.TestCase):
         html = report.render_certificate(self.verdict("proven"), debits=["pricing.py"])
         self.assertIn("Double-entry ledger", html)
         self.assertIn("pricing.py", html)
+
+
+class FakeHost:
+    def __init__(self, result: str = '{"output": "1 passed in 0.01s", "exit_code": 0}') -> None:
+        self.result = result
+        self.calls: list[tuple[str, dict]] = []
+
+    def dispatch_tool(self, name: str, args: dict, **kwargs) -> str:
+        self.calls.append((name, args))
+        return self.result
+
+
+class HostRouteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="redgreen-host-")
+        self.root = Path(self._tmp.name)
+        self.host = FakeHost()
+        runtime.set_host(self.host)
+        self._old_store = runtime.STORE
+        runtime.STORE = core.SessionStore(root=self.root / "store")
+
+    def tearDown(self) -> None:
+        runtime.set_host(None)
+        runtime.STORE = self._old_store
+        self._tmp.cleanup()
+
+    def test_host_runner_uses_the_terminal_tool(self) -> None:
+        result = runtime.run_through_host("python3 -m pytest -q", self.root, timeout=45)
+        self.assertTrue(result.green, result.output)
+        self.assertEqual(len(self.host.calls), 1)
+        name, args = self.host.calls[0]
+        self.assertEqual(name, "terminal")
+        self.assertEqual(args["command"], "python3 -m pytest -q")
+        self.assertEqual(args["workdir"], str(self.root.resolve()))
+        self.assertEqual(args["timeout"], 45)
+
+    def test_host_runner_turns_a_denied_or_failed_dispatch_red(self) -> None:
+        self.host.result = json.dumps({"output": "approval denied", "exit_code": 1})
+        result = runtime.run_through_host("pytest", self.root, timeout=10)
+        self.assertTrue(result.red)
+        self.assertEqual(result.exit_code, 1)
+
+    def test_check_tool_refuses_a_shell_chain_before_running_anything(self) -> None:
+        payload = json.loads(
+            tools.handle_check(
+                {"command": "pytest; touch should-not-exist"},
+                session_id="s",
+            )
+        )
+        self.assertEqual(payload["status"], "not_a_test")
+        self.assertEqual(self.host.calls, [])
+
+    def test_pre_verify_never_runs_a_command_from_the_reply(self) -> None:
+        record = runtime.STORE.get("s")
+        record.repo_root = str(self.root)
+        record.baseline_sha = "deadbeef"
+        record.baseline_kind = "head"
+        record.mutations = [{"path": "pricing.py", "tool": "edit_file", "at": 0.0}]
+        runtime.STORE.save(record)
+        response = hooks.on_pre_verify(
+            session_id="s",
+            changed_paths=[],
+            final_response="Done. I ran `python3 -m pytest -q` and everything passes.",
+        )
+        self.assertIsNotNone(response)
+        self.assertIn("UNPROVEN", response["message"])
+        self.assertEqual(self.host.calls, [])
+
+    def test_output_transform_never_runs_a_command_from_the_reply(self) -> None:
+        record = runtime.STORE.get("s")
+        record.repo_root = str(self.root)
+        record.baseline_sha = "deadbeef"
+        record.baseline_kind = "head"
+        record.mutations = [{"path": "pricing.py", "tool": "edit_file", "at": 0.0}]
+        runtime.STORE.save(record)
+        response = hooks.on_transform_llm_output(
+            response_text="Fixed. `python3 -m pytest -q` passes.",
+            session_id="s",
+        )
+        self.assertIn("UNPROVEN", response)
+        self.assertEqual(self.host.calls, [])
 
 
 if __name__ == "__main__":

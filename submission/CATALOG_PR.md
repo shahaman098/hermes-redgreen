@@ -29,12 +29,15 @@ the diff stat and a SHA-256 attestation.
 
 ## Disclosure (rule 13)
 
-- **Shell runs.** RedGreen runs the exact test command the agent already ran in this session. A simple command runs
-  as an argv list, not through a shell; commands with pipes, redirection or inline env assignments fall back to the
-  shell. No separate hidden command is registered.
+- **Test runs.** RedGreen re-runs the exact test command the agent already ran in this session through Hermes'
+  `terminal` tool (`ctx.dispatch_tool`), so command approval and the configured sandbox apply. The engine's direct
+  fallback executes only a plain argv list with `shell=False`; pipes, redirection, substitutions and inline env
+  assignments are refused. No separate hidden command is registered.
 - **Environment.** Test processes get a minimal environment (PATH, HOME, locale, TMPDIR, language toolchain
-  variables). Provider keys and tokens are not inherited. There is a test that proves `OPENAI_API_KEY` does not
-  reach the child.
+  variables). Provider keys and tokens are not inherited. Git plumbing uses the same minimal policy and disables
+  repo hooks and fsmonitor (`-c core.hooksPath=<devnull> -c core.fsmonitor=false`).
+- **No reply parsing.** A command is never lifted from the model's final message. If no test run was recorded, the
+  verdict is `UNPROVEN (no command)`.
 - **Reads.** The plugin reads the git repository and the changed test files. It creates temporary worktrees under the
   system temp directory and removes them in a `finally` block.
 - **Snapshot.** The pre-change tree is recorded as a throwaway commit through a temporary index. The real index,
@@ -58,4 +61,4 @@ the old tree. It also mints a certificate.
 - `python3 demo.py` → red before, green after, certificate
 - `python3 demo_plugin.py` with the Hermes plugin manager → veto, proof, badge
 - `scripts/validate_plugin_catalog.py` on the entry → OK
-- 60-second demo: [redgreen-demo.mp4](https://github.com/shahaman098/hermes-redgreen/blob/c4b162c72e9555ecc7930c2a367dab6ae0ccd60d/redgreen-demo.mp4)
+- 88-second demo: [X post](https://x.com/KrisKumarS26166/status/2120597112388047027)

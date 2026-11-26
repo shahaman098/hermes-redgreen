@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -244,6 +244,9 @@ class RunResult:
         }
 
 
+CommandRunner = Callable[..., RunResult]
+
+
 @dataclass
 class Verdict:
     status: str
@@ -453,21 +456,41 @@ def count_tamper(before_text: str, after_text: str) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+GIT_SAFE_ENV_KEYS = (
+    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP",
+    "SYSTEMROOT", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA",
+    "LOCALAPPDATA", "XDG_CONFIG_HOME",
+)
+
+
+def git_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """A git-only environment: no provider keys, no user shell hooks."""
+    env = {key: os.environ[key] for key in GIT_SAFE_ENV_KEYS if key in os.environ}
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"})
+    if extra:
+        env.update(extra)
+    return env
+
+
 def _git(
     repo: Path,
     *args: str,
     timeout: float = 30.0,
     extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "true"}
-    if extra_env:
-        env.update(extra_env)
+    # ``-c`` flags stop repository config from executing hooks or an fsmonitor
+    # on the user's behalf while RedGreen reads status or creates a worktree.
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [
+            "git", "-C", str(repo),
+            "-c", f"core.hooksPath={os.devnull}",
+            "-c", "core.fsmonitor=false",
+            *args,
+        ],
         capture_output=True,
         text=True,
         timeout=timeout,
-        env=env,
+        env=git_environment(extra_env),
         check=False,
     )
 
@@ -631,7 +654,39 @@ SAFE_ENV_KEYS = (
     "USERPROFILE", "APPDATA", "LOCALAPPDATA",
 )
 
-SHELL_META_RE = re.compile(r"[|&;<>()$`\\\n]|(?:^|\s)[A-Za-z_][A-Za-z0-9_]*=")
+_ENV_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
+
+
+def has_shell_syntax(command: str) -> bool:
+    """True when *command* contains an unquoted shell operator or assignment.
+
+    The scan is quote-aware so a literal ``;`` inside ``python -c "...; ..."``
+    does not look like a second command. Anything that needs a shell is refused
+    by :func:`run_command`; the Hermes terminal route handles it instead.
+    """
+    quote = ""
+    escaped = False
+    for char in command or "":
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            continue
+        if char in "|&;<>()`$\n\\":
+            return True
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return True
+    return bool(argv and _ENV_ASSIGNMENT_RE.fullmatch(argv[0]))
 
 
 def safe_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -653,17 +708,76 @@ def safe_environment(extra: dict[str, str] | None = None) -> dict[str, str]:
 def argv_for(command: str) -> list[str] | None:
     """Return an argv for a simple command, or None when a shell is required.
 
-    A test command with pipes, redirection, substitutions or inline environment
-    assignments needs a shell. Everything else runs without one, so a `;` or
-    backtick hidden in a tool-captured command cannot start a second process.
+    Only a command that is a single program plus plain arguments is returned.
+    Pipes, redirection, substitutions and inline environment assignments are
+    refused; RedGreen never builds a shell string from model or transcript text.
     """
-    if not command or SHELL_META_RE.search(command):
+    if not command or has_shell_syntax(command):
         return None
     try:
         parts = shlex.split(command)
     except ValueError:
         return None
-    return parts or None
+    if not parts or _ENV_ASSIGNMENT_RE.fullmatch(parts[0]):
+        return None
+    return parts
+
+
+PYTHON_RE = re.compile(r"python(?:\d+(?:\.\d+)*)?")
+TEST_RUNNER_PROGRAMS = frozenset(
+    {
+        "pytest", "py.test", "rspec", "phpunit", "ctest", "nox", "tox",
+        "jest", "vitest", "mocha", "jestjs",
+    }
+)
+
+
+def test_command_argv(command: str) -> list[str] | None:
+    """Anchored allowlist for a model-supplied test command.
+
+    The first token must name a known test runner (or a wrapper that invokes
+    one), so a string like ``echo pytest`` or ``git log --grep pytest`` cannot
+    pass the gate. Returns the argv when accepted, otherwise ``None``.
+    """
+    argv = argv_for(command)
+    if argv is None:
+        return None
+    program = Path(argv[0]).name.lower()
+    rest = [part.lower() for part in argv[1:]]
+    if program in TEST_RUNNER_PROGRAMS:
+        return argv
+    if PYTHON_RE.fullmatch(program):
+        if len(rest) >= 2 and rest[0] == "-m" and rest[1] in {"pytest", "unittest"}:
+            return argv
+        if rest and (
+            Path(rest[0]).name.startswith("test_") and rest[0].endswith(".py")
+            or Path(rest[0]).name.endswith("_test.py")
+        ):
+            return argv
+        return None
+    if program in {"uv", "poetry"}:
+        if len(rest) >= 2 and rest[0] == "run":
+            return test_command_argv(" ".join(argv[2:])) and argv
+        return None
+    if program in {"npm", "pnpm", "yarn", "bun"}:
+        if rest and (rest[0] == "test" or (rest[0] == "run" and any("test" in part for part in rest[1:]))):
+            return argv
+        return None
+    if program == "npx":
+        return argv if len(rest) >= 1 and rest[0] in {"jest", "vitest", "mocha"} else None
+    if program == "node":
+        return argv if rest[:1] == ["--test"] else None
+    if program in {"deno", "go", "mix", "dotnet", "swift"}:
+        return argv if rest[:1] == ["test"] else None
+    if program == "cargo":
+        return argv if rest[:1] == ["test"] else None
+    if program in {"mvn", "mvnw", "gradle", "gradlew"}:
+        return argv if "test" in rest else None
+    if program == "make":
+        return argv if rest[:1] in (["test"], ["check"]) else None
+    if program == "just":
+        return argv if rest[:1] == ["test"] else None
+    return None
 
 
 def run_command(
@@ -675,12 +789,26 @@ def run_command(
     extra_env: dict[str, str] | None = None,
 ) -> RunResult:
     started = time.monotonic()
-    env = safe_environment(extra_env)
     argv = argv_for(command)
+    if argv is None:
+        return RunResult(
+            command=command,
+            cwd=str(cwd),
+            exit_code=126,
+            output=(
+                "[redgreen] refused to run a command that needs a shell. "
+                "Only plain test-runner argv is executed here; route it through "
+                "the Hermes terminal tool so its approval and sandbox apply."
+            ),
+            duration_ms=0,
+            source=source,
+            shell_used=False,
+        )
+    env = safe_environment(extra_env)
     try:
         proc = subprocess.run(
-            argv if argv is not None else command,
-            shell=argv is None,
+            argv,
+            shell=False,
             check=False,
             cwd=str(cwd),
             capture_output=True,
@@ -698,7 +826,7 @@ def run_command(
             output=output[-MAX_OUTPUT_CHARS:],
             duration_ms=int((time.monotonic() - started) * 1000),
             source=source,
-            shell_used=argv is None,
+            shell_used=False,
         )
     except subprocess.TimeoutExpired as exc:
         partial = ""
@@ -741,8 +869,15 @@ def verify(
     reported: RunResult | None = None,
     timeout: float = 120.0,
     mode: str = "fix",
+    runner: CommandRunner | None = None,
 ) -> Verdict:
-    """Run the current tree and the pre-change tree, then classify the claim."""
+    """Run the current tree and the pre-change tree, then classify the claim.
+
+    ``runner`` lets the Hermes adapter send both runs through the terminal tool,
+    so approvals and the configured sandbox apply. The default executes argv
+    directly and refuses anything that needs a shell.
+    """
+    run = runner or run_command
     if not command:
         return Verdict(
             status="no_command",
@@ -753,7 +888,7 @@ def verify(
             baseline_kind=baseline_kind,
         ).finalize()
 
-    current = run_command(command, repo, timeout=timeout, source="rerun")
+    current = run(command, repo, timeout=timeout, source="rerun")
     verdict = Verdict(
         status="pending",
         reason="",
@@ -826,7 +961,7 @@ def verify(
                     os.symlink(source_dir, target_dir, target_is_directory=True)
                 except OSError:
                     pass
-        before = run_command(command, before_tree, timeout=timeout, source="before")
+        before = run(command, before_tree, timeout=timeout, source="before")
         verdict.before = before
         verdict.failed_before = failed_test_ids(before.output)
 

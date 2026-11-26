@@ -13,4 +13,4 @@
 
 **Validation:** `hermes plugins validate` on pinned commit `c4b162c72e9555ecc7930c2a367dab6ae0ccd60d` (see PR CI).
 
-**Demo:** https://github.com/shahaman098/hermes-redgreen/blob/main/redgreen-demo.mp4 (60s). Offline repro: `python3 demo.py`.
+**Demo:** https://x.com/KrisKumarS26166/status/2120597112388047027 (~88s). Offline repro: `python3 demo.py`.

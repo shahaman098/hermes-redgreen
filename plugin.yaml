@@ -1,5 +1,5 @@
 name: redgreen
-version: "1.0.0"
+version: "1.1.0"
 description: >-
   RedGreen proves a fix with a negative control before Hermes can call it done.
   It re-runs the test command itself and runs it again on the pre-change tree

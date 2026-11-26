@@ -39,6 +39,13 @@ TOOL_NAMES = frozenset(
 )
 
 STORE = core.SessionStore()
+HOST: Any = None
+
+
+def set_host(ctx: Any) -> None:
+    """Remember the plugin context so re-runs go through Hermes' terminal tool."""
+    global HOST
+    HOST = ctx
 
 
 def session_id_from(**kwargs: Any) -> str:
@@ -149,15 +156,56 @@ def record_test_run(record: core.SessionRecord, command: str, cwd: str, exit_cod
     record.runs = record.runs[-50:]
 
 
-def command_from_message(message: str) -> str:
-    """Find a test command the agent mentioned but may not have run."""
-    for block in re.findall(r"`([^`\n]+)`", message or ""):
-        if core.is_test_command(block):
-            return block.strip()
-    for line in (message or "").splitlines():
-        if core.is_test_command(line) and len(line) < 300:
-            return line.strip().strip("`")
-    return ""
+def run_through_host(
+    command: str,
+    cwd: Path,
+    *,
+    timeout: float = 120.0,
+    source: str = "rerun",
+) -> core.RunResult:
+    """Run a test command through Hermes' own terminal tool.
+
+    Going through ``ctx.dispatch_tool`` keeps the normal command approval and
+    the configured local/container sandbox in the loop. Without a host context
+    (unit tests, direct imports) fall back to the argv-only engine runner.
+    """
+    ctx = HOST
+    if ctx is None or not hasattr(ctx, "dispatch_tool"):
+        return core.run_command(command, cwd, timeout=timeout, source=source)
+    started = time.monotonic()
+    max_foreground = 600
+    try:
+        max_foreground = int(os.environ.get("TERMINAL_MAX_FOREGROUND_TIMEOUT", "600"))
+    except (TypeError, ValueError):
+        pass
+    dispatch_timeout = max(1, min(int(timeout), max_foreground))
+    try:
+        result = ctx.dispatch_tool(
+            "terminal",
+            {
+                "command": command,
+                "workdir": str(cwd.resolve()),
+                "timeout": dispatch_timeout,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - a failed dispatch becomes a red run
+        return core.RunResult(
+            command=command,
+            cwd=str(cwd),
+            exit_code=1,
+            output=f"[redgreen] Hermes terminal dispatch failed: {exc}",
+            duration_ms=int((time.monotonic() - started) * 1000),
+            source=source,
+        )
+    exit_code, output = parse_tool_result(result)
+    return core.RunResult(
+        command=command,
+        cwd=str(cwd),
+        exit_code=exit_code,
+        output=output[-core.MAX_OUTPUT_CHARS:],
+        duration_ms=int((time.monotonic() - started) * 1000),
+        source=source,
+    )
 
 
 def prove(
@@ -166,6 +214,7 @@ def prove(
     command: str,
     timeout: float,
     mode: str,
+    runner: core.CommandRunner | None = None,
 ) -> core.Verdict:
     repo = Path(record.repo_root) if record.repo_root else None
     if repo is None or not record.baseline_sha:
@@ -189,6 +238,7 @@ def prove(
         reported=record.last_reported_run(),
         timeout=timeout,
         mode=mode,
+        runner=runner or run_through_host,
     )
     record.last_verdict = verdict.to_dict()
     record.verified_at = time.time()

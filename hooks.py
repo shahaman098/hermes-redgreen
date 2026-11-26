@@ -129,7 +129,7 @@ def on_pre_verify(
     if not repo.exists():
         return None
 
-    command = record.last_test_command() or runtime.command_from_message(final_response)
+    command = record.last_test_command()
     settings = runtime.settings()
     signature = core.tree_signature(repo)
 
@@ -235,7 +235,7 @@ def on_transform_llm_output(response_text: str = "", session_id: str = "", **kwa
                 )
 
     if verdict is None:
-        command = record.last_test_command() or runtime.command_from_message(response_text)
+        command = record.last_test_command()
         verdict = runtime.prove(
             record,
             command=command,
